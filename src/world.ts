@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { PRODUCTS, CATEGORIES, Product } from "./products";
 import { applyTexture, makeWallCanvas, makeWoodFloorCanvas, TEXTURE_SOURCES } from "./textures";
 import { toonMat, noOutline } from "./toon";
+import { makeStaff } from "./staff";
 
 // 足元のAABB当たり判定（建物・什器・木など）。
 export interface Collider {
@@ -35,11 +36,17 @@ export interface World {
   // 手作りの屋外背景。
   exteriorFallback: THREE.Group;
   entranceDoor: EntranceDoor;
+  // カウンターの中の店員（タップでメニューを開く）。
+  staff: THREE.Object3D;
+  // スタート地点（x, z）と、最初に向く地点（lookAtX, lookAtZ）。
+  spawn: { x: number; z: number; lookAtX: number; lookAtZ: number };
 }
 
 export interface EntranceDoor {
   targets: THREE.Object3D[];
   panel: THREE.Object3D;
+  // 0=閉 〜 1=全開。ドアの回転と当たり判定をまとめて更新する。
+  setOpenAmount(t: number): void;
 }
 
 // アニメ調（セルシェーディング）マテリアル。rough/metal は互換のため受け取るが無視する。
@@ -204,7 +211,7 @@ function makeSlopedRoof(width: number, depth: number, thickness: number, materia
   return roof;
 }
 
-function addEntranceModel(scene: THREE.Scene): EntranceDoor {
+function addEntranceModel(scene: THREE.Scene, colliders: Collider[]): EntranceDoor {
   const group = new THREE.Group();
   group.name = "mou-entrance-details";
   scene.add(group);
@@ -224,7 +231,26 @@ function addEntranceModel(scene: THREE.Scene): EntranceDoor {
   const brick = M(0x5b342d, 0.88);
   const mat = M(0x394b63, 0.9);
 
-  add(new THREE.Mesh(new THREE.BoxGeometry(5.9, 2.58, 0.12), blue), 0, 1.54, -8.54);
+  // 青い外壁。ドアの位置（x ±HOLE_HALF、高さ HOLE_TOP まで）を開口にして、左・右・上の3枚で組む。
+  const WALL_HALF = 2.95, WALL_BOTTOM = 0.25, WALL_TOP = 2.83, WALL_Z = -8.54, WALL_T = 0.12;
+  const HOLE_HALF = 0.8, HOLE_TOP = 2.45;
+  const sideW = WALL_HALF - HOLE_HALF;
+  for (const sx of [-1, 1]) {
+    const cx = sx * (HOLE_HALF + sideW / 2);
+    add(new THREE.Mesh(new THREE.BoxGeometry(sideW, WALL_TOP - WALL_BOTTOM, WALL_T), blue), cx, (WALL_TOP + WALL_BOTTOM) / 2, WALL_Z);
+    colliders.push({ minx: cx - sideW / 2, maxx: cx + sideW / 2, minz: WALL_Z - WALL_T / 2, maxz: WALL_Z + WALL_T / 2 });
+  }
+  add(new THREE.Mesh(new THREE.BoxGeometry(HOLE_HALF * 2, WALL_TOP - HOLE_TOP, WALL_T), blue), 0, (WALL_TOP + HOLE_TOP) / 2, WALL_Z);
+
+  // 開口の内張り（青い外壁〜店の壁の裏面まで）。通り抜けるときに壁の隙間が見えないようにする。
+  const REVEAL_FRONT = WALL_Z + WALL_T / 2, REVEAL_BACK = -9.15;
+  const revealD = REVEAL_FRONT - REVEAL_BACK;
+  const revealZ = (REVEAL_FRONT + REVEAL_BACK) / 2;
+  for (const sx of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.06, HOLE_TOP, revealD), darkBlue), sx * (HOLE_HALF + 0.03), HOLE_TOP / 2, revealZ);
+  }
+  add(new THREE.Mesh(new THREE.BoxGeometry(HOLE_HALF * 2 + 0.12, 0.06, revealD), darkBlue), 0, HOLE_TOP + 0.03, revealZ);
+
   add(new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.72, 0.16), darkBlue), 0, 2.88, -8.48);
   const frontRoof = makeSlopedRoof(9.2, 1.05, 0.3, brick);
   frontRoof.position.set(0, 4.08, -8.35);
@@ -246,12 +272,15 @@ function addEntranceModel(scene: THREE.Scene): EntranceDoor {
   add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.35, 0.18), darkBlue), -1.08, 1.35, -8.26);
   add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.35, 0.18), darkBlue), 1.08, 1.35, -8.26);
   add(new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.2, 0.2), darkBlue), 0, 2.55, -8.26);
+  // ドアは左端（HINGE_X）を軸に、店内側（-z）へ最大90°開く。
+  const DOOR_W = 1.56, HINGE_X = -0.78, HINGE_Z = -8.3;
+  const DOOR_MAX_ANGLE = Math.PI / 2;
   const doorPanel = new THREE.Group();
-  doorPanel.position.set(-0.78, 1.3, -8.3);
+  doorPanel.position.set(HINGE_X, 1.3, HINGE_Z);
   group.add(doorPanel);
 
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(1.56, 2.12, 0.06), M(0x244f7d, 0.85));
-  panel.position.x = 0.78;
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, 2.12, 0.06), M(0x244f7d, 0.85));
+  panel.position.x = DOOR_W / 2;
   panel.castShadow = true;
   panel.receiveShadow = true;
   panel.userData.entranceDoor = true;
@@ -292,7 +321,23 @@ function addEntranceModel(scene: THREE.Scene): EntranceDoor {
   const matMesh = add(new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.045, 1.08), mat), 0, 0.05, -7.18);
   matMesh.rotation.y = 0.02;
 
-  return { targets: doorTargets, panel: doorPanel };
+  // ドアの当たり判定。今の角度でのドア板（軸〜先端）を囲むAABBを毎フレーム更新する。
+  const DOOR_PAD = 0.05;
+  const doorCollider: Collider = { minx: 0, maxx: 0, minz: 0, maxz: 0 };
+  colliders.push(doorCollider);
+  const setOpenAmount = (t: number) => {
+    const angle = t * DOOR_MAX_ANGLE;
+    doorPanel.rotation.y = angle;
+    const tipX = HINGE_X + DOOR_W * Math.cos(angle);
+    const tipZ = HINGE_Z - DOOR_W * Math.sin(angle);
+    doorCollider.minx = Math.min(HINGE_X, tipX) - DOOR_PAD;
+    doorCollider.maxx = Math.max(HINGE_X, tipX) + DOOR_PAD;
+    doorCollider.minz = Math.min(HINGE_Z, tipZ) - DOOR_PAD;
+    doorCollider.maxz = Math.max(HINGE_Z, tipZ) + DOOR_PAD;
+  };
+  setOpenAmount(0);
+
+  return { targets: doorTargets, panel: doorPanel, setOpenAmount };
 }
 
 function addMapSurroundings(scene: THREE.Scene) {
@@ -736,7 +781,7 @@ export function buildWorld(scene: THREE.Scene): World {
   facadeBox(0.16, 2.35, 0.16, 0xf0e6cf, 4.08, 1.55, -8.58);
   facadeBox(1.2, 0.16, 0.16, 0xb7b0a1, -1.95, 0.08, -7.88);
   facadeBox(1.2, 0.16, 0.16, 0xb7b0a1, 1.95, 0.08, -7.88);
-  const entranceDoor = addEntranceModel(scene);
+  const entranceDoor = addEntranceModel(scene, colliders);
   addMapSurroundings(scene);
 
   const addInteriorMesh = <T extends THREE.Object3D>(obj: T, x: number, y: number, z: number): T => {
@@ -857,6 +902,13 @@ export function buildWorld(scene: THREE.Scene): World {
   block(3.45, 1.26, -10.88, 0.66, 0.12, 0.32, M(0x25292c, 0.45), false); // POS/register
   block(3.8, 0.98, -11.02, 0.22, 0.32, 0.18, M(0x2d3033, 0.45), false);
   block(3.5, 0.86, -11.22, 1.15, 0.64, 0.42, noOutline(new THREE.MeshStandardMaterial({ color: 0xdceff2, transparent: true, opacity: 0.28, roughness: 0.05 })), false); // glass cake case
+  // カウンターの中の店員（男性）。厨房側の一段高い床（y=0.4）に立ち、客席側（-x）を向く。
+  const staff = makeStaff();
+  staff.position.set(3.45, 0.4, -13.9);
+  staff.rotation.y = -Math.PI / 2;
+  scene.add(staff);
+  addBox(3.45, -13.9, 0.6, 0.6);
+
   const waterServer = addInteriorMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.72, 24), noOutline(new THREE.MeshStandardMaterial({ color: 0xdceff2, transparent: true, opacity: 0.38, roughness: 0.05 }))), 4.05, 1.05, -11.2);
   waterServer.castShadow = true;
   block(4.05, 0.62, -11.2, 0.62, 0.08, 0.8, M(0xf7f4ed, 0.42), false);
@@ -951,6 +1003,7 @@ export function buildWorld(scene: THREE.Scene): World {
   block(0, 0.08, 5.25, 3.5, 0.12, 1.0, M(0xb8afa0, 0.8), false);
   const gallerySign = makeInteriorBoard("Product Gallery", ["cakes / drinks", "tap a dessert"], "#ebe3d4");
   gallerySign.position.set(0, 2.1, 5.9);
+  gallerySign.rotation.y = Math.PI; // 外（店側＝-z）から入ってくるときに正しく読める向き
   scene.add(gallerySign);
 
   const items: ShowcaseItem[] = [];
@@ -996,15 +1049,16 @@ export function buildWorld(scene: THREE.Scene): World {
       shelf.position.set(cx, 1.0 + r * ROWSP, SHOWZ);
       scene.add(shelf);
     }
-    // カテゴリサイン
+    // カテゴリサイン（入口側＝-z から見て正しく読めるよう、180°回して手前に置く）
     const sign2 = makeCategorySign(label);
-    sign2.position.set(cx, glassY + glassH / 2 + 0.35, SHOWZ + 0.1);
+    sign2.position.set(cx, glassY + glassH / 2 + 0.35, SHOWZ - 0.1);
+    sign2.rotation.y = Math.PI;
     scene.add(sign2);
-    // 商品（cols × rows のグリッドで奥壁沿いに並べる）
+    // 商品（cols × rows のグリッドで奥壁沿いに並べる）。入口側から見て左から順に並ぶよう、x は -方向へ進める。
     list.forEach((p, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
-      const x = cx + (col - (cols - 1) / 2) * SLOT;
+      const x = cx - (col - (cols - 1) / 2) * SLOT;
       const y = 1.05 + row * ROWSP;
       const mesh = makeProductMesh(p);
       mesh.scale.setScalar(PSCALE);
@@ -1016,16 +1070,17 @@ export function buildWorld(scene: THREE.Scene): World {
   };
 
   // 各ショーケースの幅と、全体を中央寄せにする配置を計算。
+  // 入口側（-z）から奥を向いたとき左が +x になるので、+x 側から順に並べて「ケーキ → … → ドリンク」が左から読めるようにする。
   const groups = CATEGORIES.map((c) => ({
     label: c.label,
     list: PRODUCTS.filter((p) => p.category === c.id),
   }));
   const totalW = groups.reduce((sum, gr) => sum + widthOf(gr.list.length), 0) + GAP * (groups.length - 1);
-  let cursor = -totalW / 2;
+  let cursor = totalW / 2;
   for (const gr of groups) {
     const w = widthOf(gr.list.length);
-    buildShowcase(cursor + w / 2, w, gr.label, gr.list);
-    cursor += w + GAP;
+    buildShowcase(cursor - w / 2, w, gr.label, gr.list);
+    cursor -= w + GAP;
   }
 
   // 外の建物・木
@@ -1118,5 +1173,8 @@ export function buildWorld(scene: THREE.Scene): World {
     placeholderBuilding,
     exteriorFallback,
     entranceDoor,
+    staff,
+    // お店のドアの正面、少し離れた位置（ドアから約6m）からスタートし、ドアの方を向く。
+    spawn: { x: 0, z: -2.2, lookAtX: 0, lookAtZ: -8.3 },
   };
 }

@@ -18,6 +18,8 @@ export interface InputElements {
 }
 
 export interface Input extends InputState {
+  // false の間は移動入力（キー・スティック）を受け付けない。メニュー等を開いている間に使う。
+  setEnabled(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -30,8 +32,18 @@ export function createInput(el: InputElements): Input {
     pitch: 0.32,
   };
 
+  let enabled = true;
+
+  // 押しっぱなし扱いのキーとスティック入力をすべて離した状態に戻す。
+  const releaseAll = () => {
+    for (const k of Object.keys(state.keys)) state.keys[k] = false;
+    state.joyX = 0;
+    state.joyY = 0;
+  };
+
   // --- キーボード ---
   const onKeyDown = (e: KeyboardEvent) => {
+    if (!enabled) return;
     state.keys[e.key.toLowerCase()] = true;
     if (["arrowup", "arrowdown", "arrowleft", "arrowright"].includes(e.key.toLowerCase())) {
       e.preventDefault();
@@ -40,14 +52,19 @@ export function createInput(el: InputElements): Input {
   const onKeyUp = (e: KeyboardEvent) => {
     state.keys[e.key.toLowerCase()] = false;
   };
+  // iframe（メニューのサイト）や別タブにフォーカスが移ると keyup が届かず、
+  // キーが押しっぱなし扱いになるので、フォーカスが外れたら全部離す。
+  const onBlur = () => releaseAll();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onBlur);
 
   // --- バーチャルスティック（左右どちらでも移動できるよう複数対応） ---
   const stickDisposers: (() => void)[] = [];
   const setupStick = (stickEl: HTMLElement, knobEl: HTMLElement) => {
     let id: number | null = null;
     const move = (e: PointerEvent) => {
+      if (!enabled) return;
       const r = stickEl.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
@@ -124,9 +141,16 @@ export function createInput(el: InputElements): Input {
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerUp);
 
+  const setEnabled = (on: boolean) => {
+    if (on === enabled) return;
+    enabled = on;
+    if (!on) releaseAll();
+  };
+
   const dispose = () => {
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onBlur);
     for (const d of stickDisposers) d();
     window.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointermove", onPointerMove);
@@ -134,5 +158,5 @@ export function createInput(el: InputElements): Input {
     window.removeEventListener("pointercancel", onPointerUp);
   };
 
-  return Object.assign(state, { dispose });
+  return Object.assign(state, { setEnabled, dispose });
 }

@@ -148,17 +148,102 @@ const RAW: Raw[] = [
   { code: "6005", name: "カフェラテ", category: "drink", price: 600, img: "kaferate.jpg", base: 0xc9a06a, top: 0xf3e7d6, m1: "カフェラテ" },
 ];
 
-export const PRODUCTS: Product[] = RAW.map((r) => {
+function toProduct(r: Raw, img: string): Product {
   const ingredients = ingredientsOf(r.m1, r.m2 ?? null);
   return {
     id: r.code,
     name: r.name,
     category: r.category,
     price: yen(r.price),
-    img: IMG + r.img,
+    img,
     base: r.base,
     top: r.top,
     ingredients,
     allergens: deriveAllergens(ingredients),
   };
-});
+}
+
+// 表示する商品一覧。最初は上の内蔵データ（RAW）で、loadProducts() が成功すると
+// お店のDB（webSaito の api/products.php）の内容に置き換わる。
+// ※ export let なので、置き換え後に読んだモジュールには新しい一覧が見える。
+export let PRODUCTS: Product[] = RAW.map((r) => toProduct(r, IMG + r.img));
+
+// ---- お店のDBから商品を読み込む ----
+
+// 商品一覧API。公開先が変わるときは .env.local に VITE_PRODUCTS_API_URL=https://... を書いて差し替える。
+const PRODUCTS_API_URL: string = import.meta.env.VITE_PRODUCTS_API_URL ?? "http://localhost:8000/api/products.php";
+const API_TIMEOUT_MS = 3000;
+
+// DBの category（1000〜6000）→ 3Dマップのカテゴリ。
+const CATEGORY_BY_DB: Record<number, CategoryId> = {
+  1000: "cake",
+  2000: "tart",
+  3000: "parfait",
+  4000: "kakigori",
+  5000: "yakigashi",
+  6000: "drink",
+};
+
+// 3Dモデルの色はDBに無いので、内蔵データに同じ商品があればその色、無ければカテゴリごとの色を使う。
+const DEFAULT_COLORS: Record<CategoryId, { base: number; top: number }> = {
+  cake: { base: 0xfff3df, top: 0xd83a32 },
+  tart: { base: 0xc79a5e, top: 0x6a3d2a },
+  parfait: { base: 0xfff0f3, top: 0xd83a32 },
+  kakigori: { base: 0xeae0d6, top: 0xf0a93a },
+  yakigashi: { base: 0xe7c98f, top: 0x8a5a2a },
+  drink: { base: 0xc9a06a, top: 0xf3e7d6 },
+};
+
+interface ApiProduct {
+  code: string;
+  name: string;
+  category: number;
+  price: number;
+  image: string; // API の URL からの相対パス（空なら画像なし）
+  material1: string;
+  material2: string;
+}
+
+function fromApi(a: ApiProduct): Product | null {
+  const category = CATEGORY_BY_DB[a.category];
+  if (!category) return null; // 知らないカテゴリは並べる場所が無いので飛ばす
+  const known = RAW.find((r) => r.code === String(a.code));
+  const colors = known ?? DEFAULT_COLORS[category];
+  const img = a.image ? new URL(a.image, PRODUCTS_API_URL).href : "";
+  return toProduct(
+    {
+      code: String(a.code),
+      name: a.name,
+      category,
+      price: a.price,
+      img: "",
+      base: colors.base,
+      top: colors.top,
+      m1: a.material1,
+      m2: a.material2 || undefined,
+    },
+    img,
+  );
+}
+
+// DBから商品を読み込んで PRODUCTS を置き換える。
+// 読めなかったとき（PHPサーバーが動いていない・公開先に API が無い等）は内蔵データのまま続ける。
+export async function loadProducts(): Promise<"db" | "builtin"> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT_MS);
+  try {
+    const res = await fetch(PRODUCTS_API_URL, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = (await res.json()) as { products?: ApiProduct[] };
+    const list = (json.products ?? []).map(fromApi).filter((p): p is Product => p !== null);
+    if (!list.length) throw new Error("商品が0件");
+    PRODUCTS = list;
+    console.info(`[products] DBから ${list.length} 件の商品を読み込みました`);
+    return "db";
+  } catch (err) {
+    console.warn("[products] DBから読み込めなかったため、内蔵の商品データを使います:", err);
+    return "builtin";
+  } finally {
+    clearTimeout(timer);
+  }
+}

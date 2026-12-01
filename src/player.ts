@@ -20,6 +20,8 @@ export interface Player {
   angle: number;
   started: boolean;
   update(input: InputState): void;
+  // 位置と向き（angle: +z を 0 とする Y 軸回転）を指定して置き直す。
+  placeAt(x: number, z: number, angle: number): void;
   setWalkSpeed(v: number): void;
   getWalkSpeed(): number;
 }
@@ -127,9 +129,14 @@ export function createPlayer(
   let charAngle = Math.PI;
   let walkPhase = 0;
 
+  const overlaps = (c: Collider, x: number, z: number) =>
+    x > c.minx - RAD && x < c.maxx + RAD && z > c.minz - RAD && z < c.maxz + RAD;
+
   const hitWall = (x: number, z: number) => {
+    const { x: px, z: pz } = group.position;
     for (const c of colliders) {
-      if (x > c.minx - RAD && x < c.maxx + RAD && z > c.minz - RAD && z < c.maxz + RAD) return true;
+      // 今の位置ですでに重なっているもの（開閉中のドアに挟まれた等）は無視して、抜け出せるようにする。
+      if (overlaps(c, x, z) && !overlaps(c, px, pz)) return true;
     }
     return false;
   };
@@ -144,6 +151,12 @@ export function createPlayer(
     },
     getWalkSpeed() {
       return walkSpeed;
+    },
+    placeAt(x: number, z: number, angle: number) {
+      group.position.set(x, 0, z);
+      charAngle = angle;
+      group.rotation.y = angle;
+      player.angle = angle;
     },
     update(input: InputState) {
       const { keys, yaw, joyX, joyY } = input;
