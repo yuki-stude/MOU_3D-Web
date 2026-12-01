@@ -1,0 +1,28 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+
+# ---- 公開しないファイル（ローカルには残す） ----
+# 素材置き場・下書き・試作
+/images/
+/front_image/
+/glb/
+/worklog/
+/CafeMou3D.jsx
+/loadScan.ts
+
+# iPhone元写真（位置情報が入っている可能性）・圧縮ファイル
+*.HEIC
+*.heic
+*.zip
+public/images/drive-interior/
+
+# 人が写り込んでいる素材・現在地入りスクリーンショット
+public/images/exterior.jpg
+public/images/mou_facade.jpg
+public/images/mou_map.jpg
+public/models/*.glb
