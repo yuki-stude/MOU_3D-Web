@@ -3,6 +3,8 @@
 // 画像は public/images/ のローカル写真を使う（DBの image_path と同名）。
 // アレルゲンはDBに列が無いため、使用食材から自動判定した【目安】。正確な情報は店舗で要確認。
 
+import { reachableUrl } from "./net";
+
 export type CategoryId = "cake" | "tart" | "parfait" | "kakigori" | "yakigashi" | "drink";
 
 export interface Category {
@@ -229,6 +231,11 @@ function fromApi(a: ApiProduct): Product | null {
 // DBから商品を読み込んで PRODUCTS を置き換える。
 // 読めなかったとき（PHPサーバーが動いていない・公開先に API が無い等）は内蔵データのまま続ける。
 export async function loadProducts(): Promise<"db" | "builtin"> {
+  // 公開ページから localhost・https→http には接続しない（見ている人の PC を探りに行かない）。
+  if (!reachableUrl(PRODUCTS_API_URL)) {
+    console.info("[products] 商品APIに接続できない設定のため、内蔵の商品データを使います:", PRODUCTS_API_URL);
+    return "builtin";
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT_MS);
   try {

@@ -1,27 +1,19 @@
 // DOMオーバーレイ：現在地ピル・ヒント・商品プレビューカード・詳細パネル（使用食材/アレルゲン）・
 // バーチャルスティック・ルックパッド。
 import { Product, CategoryId, categoryLabel, PRODUCTS, CATEGORIES } from "./products";
+import { reachableUrl } from "./net";
 
 // 店員をタップしたときに表示するお店のWebサイト。
 // 公開先が変わるときは .env.local に VITE_MENU_SITE_URL=https://... を書いて差し替える。
 const MENU_SITE_URL: string = import.meta.env.VITE_MENU_SITE_URL ?? "http://localhost:8000/";
 
-const isLocalHost = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1";
-
 // お店のWebサイトを iframe で表示できるか調べる。できなければ内蔵の商品一覧を出す。
-//  - 公開ページから localhost は見に行かない（見る人自身のPCを指してしまうため）
-//  - https のページから http のサイトはブラウザにブロックされる
+//  - 公開ページから localhost・https→http には接続しない（reachableUrl）
 //  - 実際に届くかは、サイトの小さな静的ファイル（favicon）で確かめる。
 //    トップページ（index.php）を叩くと訪問記録が増えてしまうため。
 async function checkMenuSite(): Promise<boolean> {
-  let url: URL;
-  try {
-    url = new URL(MENU_SITE_URL, location.href);
-  } catch {
-    return false;
-  }
-  if (isLocalHost(url.hostname) && !isLocalHost(location.hostname)) return false;
-  if (location.protocol === "https:" && url.protocol === "http:") return false;
+  const url = reachableUrl(MENU_SITE_URL);
+  if (!url) return false;
   try {
     await fetch(new URL("images/favicon.ico", url), { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(3000) });
     return true;
@@ -129,10 +121,16 @@ export function createUI(root: HTMLElement): UI {
         <div class="ui-menu__head">
           <div class="ui-menu__avatar" aria-hidden="true">🧑‍🍳</div>
           <div class="ui-menu__bubble">いらっしゃいませ！ メニューはこちらです。<br /><small>※ 季節・時期により、販売していない商品もあります。</small></div>
-          <a class="ui-menu__external" target="_blank" rel="noopener">新しいタブで開く ↗</a>
+          <a class="ui-menu__external" target="_blank" rel="noopener noreferrer">新しいタブで開く ↗</a>
           <button class="ui-menu__close" aria-label="閉じる">×</button>
         </div>
-        <iframe class="ui-menu__frame" title="カフェ＆ケーキラボ ムー メニュー" hidden></iframe>
+        <!-- sandbox：お店のサイトに必要な機能だけ許可する。
+             3Dサイト全体を別ページへ移動させる権限（allow-top-navigation）は与えない。
+             allow-same-origin も与えない（スクリプトと同時に許可すると sandbox を外せてしまうため）。
+             その分、iframe 内ではお店のサイトの Cookie（ログイン・訪問記録のセッション）は使えない。 -->
+        <iframe class="ui-menu__frame" title="カフェ＆ケーキラボ ムー メニュー" hidden
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+          referrerpolicy="strict-origin-when-cross-origin"></iframe>
         <div class="ui-menu__list" hidden>
           <div class="ui-menu__tabs" role="tablist"></div>
           <div class="ui-menu__grid"></div>
